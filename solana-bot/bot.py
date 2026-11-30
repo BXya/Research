@@ -22,6 +22,7 @@ import os
 import random
 import sys
 import time
+from collections import deque, OrderedDict
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -101,11 +102,14 @@ class Log:
         d.mkdir(exist_ok=True)
         self.path = d / f"{tag}-{ts}.jsonl"
         self.f = self.path.open("a", encoding="utf-8")
+        self.listeners = []
 
     def event(self, kind: str, **data):
         rec = {"t": round(time.time(), 3), "kind": kind, **data}
         self.f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self.f.flush()
+        for cb in self.listeners:
+            cb({"type": "event", **rec})
         short = " ".join(f"{k}={v}" for k, v in data.items() if k not in ("raw",))
         print(f"[{time.strftime('%H:%M:%S')}] {kind:<12} {short}", flush=True)
 
@@ -376,7 +380,41 @@ class Bot:
         self.stats = Stats()
         self.stop_reason = None
         self.tasks = set()
-        self.end_at = time.time() + cfg.run_hours * 3600
+        self.started_at = time.time()
+        self.end_at = self.started_at + cfg.run_hours * 3600
+        # 看盘界面用的状态
+        self.rows: "OrderedDict[str, dict]" = OrderedDict()   # 新币雷达
+        self.ticks: dict[str, deque] = {}                    # 每个币的成交（画 K 线）
+        self.closed: list[dict] = []                         # 已平仓记录
+        self.balance = None
+        self.paused = False
+        self.flatten_req = False
+        self.listeners = []
+        self.feed_ok = False
+        self.msg_count = 0
+
+    def emit(self, msg):
+        for cb in self.listeners:
+            cb(msg)
+
+    def set_row(self, mint, **kw):
+        r = self.rows.get(mint)
+        if r:
+            r.update(kw)
+
+    def add_row(self, m, status, reason=""):
+        mint = m["mint"]
+        self.rows[mint] = {
+            "mint": mint, "symbol": m.get("symbol", ""), "name": m.get("name", ""),
+            "created": round(time.time(), 2), "mc0": float(m.get("marketCapSol") or 0),
+            "mc": float(m.get("marketCapSol") or 0),
+            "dev_pct": round(100 * float(m.get("initialBuy") or 0) / TOTAL_SUPPLY, 2),
+            "buyers": 0, "net_sol": 0.0, "trades": 0, "status": status, "reason": reason,
+        }
+        while len(self.rows) > 200:
+            old, _ = self.rows.popitem(last=False)
+            if old not in self.pos and old not in self.watch:
+                self.ticks.pop(old, None)
 
     def spawn(self, coro):
         t = asyncio.create_task(coro)
@@ -397,11 +435,14 @@ class Bot:
             reason = f"开发者持仓 {dev_pct:.1f}%"
         elif len(self.watch) >= self.cfg.max_watch:
             reason = "观察名单已满"
-        elif self.stop_reason or self.stats.buy_attempts >= self.cfg.max_trades:
-            reason = "不再开新仓"
+        elif self.stop_reason or self.paused or self.stats.buy_attempts >= self.cfg.max_trades:
+            reason = "暂停开仓" if self.paused else "不再开新仓"
         if reason:
             self.stats.rejected_prefilter += 1
+            self.add_row(m, "预筛淘汰", reason)
             return
+        self.add_row(m, "观察中")
+        self.ticks[mint] = deque(maxlen=5000)
         mc = float(m.get("marketCapSol") or 0)
         self.watch[mint] = Watch(mint, m.get("symbol", ""), m.get("traderPublicKey", ""),
                                  time.time(), mc, mc)
@@ -410,6 +451,16 @@ class Bot:
     async def on_trade(self, m):
         mint = m.get("mint")
         mc = float(m.get("marketCapSol") or 0)
+        sol = float(m.get("solAmount") or 0)
+        tk = self.ticks.get(mint)
+        if tk is not None and mc:
+            t = round(time.time(), 3)
+            tk.append((t, mc, m["txType"], sol))
+            self.emit({"type": "tick", "mint": mint, "t": t, "mc": mc, "side": m["txType"], "sol": sol})
+        r = self.rows.get(mint)
+        if r and mc:
+            r["mc"] = mc
+            r["trades"] += 1
         w = self.watch.get(mint)
         if w:
             w.last_mc = mc or w.last_mc
@@ -423,6 +474,7 @@ class Bot:
                 w.sell_sol += sol
                 if trader == w.creator:
                     w.dev_sold = True
+            self.set_row(mint, buyers=len(w.buyers), net_sol=round(w.buy_sol - w.sell_sol, 3))
         p = self.pos.get(mint)
         if p and mc:
             p.last_mc = mc
@@ -447,13 +499,15 @@ class Bot:
                 reason = f"市值 {w.last_mc:.1f}"
             elif pump > self.cfg.max_pump_before_entry:
                 reason = f"已涨 {pump:.1f}x"
-            elif self.stop_reason or len(self.pos) >= self.cfg.max_open \
+            elif self.stop_reason or self.paused or len(self.pos) >= self.cfg.max_open \
                     or self.stats.buy_attempts >= self.cfg.max_trades:
-                reason = "仓位/次数已满"
+                reason = "暂停开仓" if self.paused else "仓位/次数已满"
             if reason:
                 self.stats.rejected_watch += 1
+                self.set_row(mint, status="淘汰", reason=reason)
                 await self.feed.unsubscribe(mint)
                 continue
+            self.set_row(mint, status="买入中", reason="")
             self.log.event("signal", mint=mint, sym=w.symbol, buyers=len(w.buyers),
                            net_sol=round(net, 2), mc=round(w.last_mc, 1))
             self.stats.buy_attempts += 1
@@ -470,9 +524,11 @@ class Bot:
             self.stats.buy_latency.append(dt)
             p.buy_sig, p.opened_at = sig, time.time()
             p.entry_mc = p.last_mc  # 以确认时最新市值为准（实盘近似）
+            self.set_row(mint, status="持仓")
             self.log.event("buy_ok", mint=mint, sym=p.symbol, latency=dt, mc=round(p.entry_mc, 1), sig=sig)
         else:
             self.stats.buy_fail += 1
+            self.set_row(mint, status="买入失败", reason=str(err)[:40])
             self.log.event("buy_fail", mint=mint, sym=p.symbol, latency=dt, err=err, sig=sig)
             del self.pos[mint]
             await self.feed.unsubscribe(mint)
@@ -484,8 +540,8 @@ class Bot:
                 continue
             chg = 100 * (p.last_mc / p.entry_mc - 1) if p.entry_mc else 0
             why = None
-            if force:
-                why = "到时清仓"
+            if force or self.flatten_req:
+                why = "手动清仓" if self.flatten_req else "到时清仓"
             elif chg >= self.cfg.take_profit_pct:
                 why = "止盈"
             elif chg <= -self.cfg.stop_loss_pct:
@@ -494,7 +550,9 @@ class Bot:
                 why = "超时"
             if why:
                 p.closing = True
+                self.set_row(mint, status="卖出中")
                 self.spawn(self.close_position(mint, why, chg))
+        self.flatten_req = False
 
     async def close_position(self, mint, why, chg):
         p = self.pos[mint]
@@ -509,6 +567,13 @@ class Bot:
             fee = PaperExecutor.FEE_RATE * 2 + 2 * self.cfg.priority_fee_sol / p.cost_sol
             paper = p.cost_sol * (mult * (1 - fee) - 1)
             self.stats.paper_pnl_sol += paper
+            self.closed.append({
+                "mint": mint, "symbol": p.symbol, "opened": round(p.opened_at, 2),
+                "closed": round(time.time(), 2), "entry_mc": round(p.entry_mc, 3),
+                "exit_mc": round(p.last_mc, 3), "chg": round(chg, 2), "pnl": round(paper, 6),
+                "why": why, "buy_sig": p.buy_sig, "sell_sig": sig, "cost": p.cost_sol,
+                "cum": round(self.stats.paper_pnl_sol, 6)})
+            self.set_row(mint, status="已平仓", reason=f"{why} {chg:+.0f}%")
             self.log.event("sell_ok", mint=mint, sym=p.symbol, why=why, chg=f"{chg:+.1f}%",
                            est_pnl=round(paper, 5), latency=dt, held=round(time.time() - p.opened_at),
                            sig=sig)
@@ -516,6 +581,7 @@ class Bot:
             await self.feed.unsubscribe(mint)
         else:
             self.stats.sell_fail += 1
+            self.set_row(mint, status="持仓", reason="卖出失败，重试中")
             self.log.event("sell_fail", mint=mint, sym=p.symbol, why=why, err=err)
             p.closing = False  # 下一轮再试
 
@@ -526,6 +592,7 @@ class Bot:
         if self.live and not self.stop_reason and self.stats.start_balance is not None:
             try:
                 bal = await self.ex.balance()
+                self.balance = bal
                 if bal < self.stats.start_balance - self.cfg.max_loss_sol:
                     self.stop_reason = f"亏损超限（余额 {bal:.4f}）"
             except Exception as e:
@@ -541,6 +608,8 @@ class Bot:
             n += 1
             await self.evaluate_watch()
             await self.check_exits(force=bool(self.stop_reason))
+            if self.listeners:
+                self.emit({"type": "state", **self.snapshot()})
             if n % 15 == 0:
                 await self.guard()
             if n % 300 == 0:
@@ -554,18 +623,20 @@ class Bot:
     async def run(self):
         await self.ex.start()
         try:
-            self.stats.start_balance = await self.ex.balance()
+            self.stats.start_balance = self.balance = await self.ex.balance()
             self.log.event("start", live=self.live, balance=self.stats.start_balance,
                            cfg={k: v for k, v in asdict(self.cfg).items() if k != "private_key"})
             tick = asyncio.create_task(self.ticker())
             while not tick.done():
                 try:
                     async with self.feed:
+                        self.feed_ok = True
                         for mint in list(self.watch) + list(self.pos):  # 重连后补订阅
                             await self.feed.subscribe(mint)
                         async for m in self.feed.messages():
                             if tick.done():
                                 break
+                            self.msg_count += 1
                             if "mint" not in m or "txType" not in m:
                                 continue
                             if m["txType"] == "create":
@@ -573,6 +644,7 @@ class Bot:
                             elif m["txType"] in ("buy", "sell"):
                                 await self.on_trade(m)
                 except (OSError, websockets.WebSocketException) as e:
+                    self.feed_ok = False
                     self.log.event("reconnect", err=str(e)[:120])
                     await asyncio.sleep(3)
                     continue
@@ -587,6 +659,55 @@ class Bot:
         finally:
             await self.ex.close()
         self.summary()
+
+    # ---- 看盘界面接口 ----
+    def snapshot(self):
+        s = self.stats
+        avg = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+        now = time.time()
+        positions = []
+        for p in self.pos.values():
+            chg = 100 * (p.last_mc / p.entry_mc - 1) if p.entry_mc and p.buy_sig else 0
+            positions.append({
+                "mint": p.mint, "symbol": p.symbol, "entry_mc": round(p.entry_mc, 3),
+                "mc": round(p.last_mc, 3), "chg": round(chg, 2), "cost": p.cost_sol,
+                "held": round(now - p.opened_at) if p.buy_sig else 0,
+                "opened": round(p.opened_at, 2), "state": "卖出中" if p.closing else
+                ("持仓" if p.buy_sig else "买入中"),
+                "est_value": round(p.cost_sol * (1 + chg / 100), 5)})
+        return {
+            "now": round(now, 2), "live": self.live, "started": round(self.started_at),
+            "end_at": round(self.end_at), "paused": self.paused, "stop_reason": self.stop_reason,
+            "feed_ok": self.feed_ok, "msgs": self.msg_count,
+            "balance": self.balance, "start_balance": s.start_balance,
+            "stats": {"seen": s.seen, "rej_pre": s.rejected_prefilter, "rej_watch": s.rejected_watch,
+                      "watching": len(self.watch), "buy_attempts": s.buy_attempts, "buy_ok": s.buy_ok,
+                      "buy_fail": s.buy_fail, "sell_attempts": s.sell_attempts, "sell_ok": s.sell_ok,
+                      "sell_fail": s.sell_fail, "buy_lat": avg(s.buy_latency),
+                      "sell_lat": avg(s.sell_latency), "pnl": round(s.paper_pnl_sol, 6),
+                      "wins": sum(1 for c in self.closed if c["pnl"] > 0)},
+            "cfg": {k: v for k, v in asdict(self.cfg).items() if k not in ("private_key", "rpc_url")},
+            "rows": list(reversed(self.rows.values()))[:120],
+            "positions": positions,
+            "closed": self.closed[-200:],
+        }
+
+    def get_ticks(self, mint):
+        return list(self.ticks.get(mint, []))
+
+    def control(self, action):
+        if action == "pause":
+            self.paused = True
+        elif action == "resume":
+            self.paused = False
+        elif action == "flatten":
+            self.flatten_req = True
+        elif action == "stop":
+            self.stop_reason = self.stop_reason or "手动停止"
+        else:
+            return False
+        self.log.event("control", action=action)
+        return True
 
     def summary(self):
         s = self.stats
@@ -616,6 +737,9 @@ async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="实盘（动真钱）")
     ap.add_argument("--selftest", action="store_true", help="离线模拟数据自检")
+    ap.add_argument("--selftest-seconds", type=int, default=45)
+    ap.add_argument("--no-dashboard", action="store_true", help="不启动看盘界面")
+    ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
 
     load_dotenv(HERE / ".env")
@@ -624,7 +748,7 @@ async def main():
     if args.selftest:
         cfg.run_hours, cfg.watch_seconds, cfg.max_hold_seconds = 1, 3, 8
         cfg.max_trades, cfg.max_open, cfg.min_net_buy_sol = 6, 2, 0.5
-        feed, ex, log, live = SimFeed(seconds=45), PaperExecutor(cfg), Log("selftest"), False
+        feed, ex, log, live = SimFeed(seconds=args.selftest_seconds), PaperExecutor(cfg), Log("selftest"), False
     elif args.live:
         ex = LiveExecutor(cfg)
         print(f"实盘模式  钱包 {ex.pubkey}  每笔 {cfg.buy_sol} SOL  最多 {cfg.max_trades} 笔  "
@@ -636,10 +760,20 @@ async def main():
         feed, ex, log, live = PumpPortalFeed(), PaperExecutor(cfg), Log("paper"), False
 
     bot = Bot(cfg, feed, ex, log, live)
+    dash = None
+    if not args.no_dashboard:
+        from dashboard import Dashboard
+        dash = Dashboard(bot, port=args.port)
+        await dash.start()
     try:
         await bot.run()
-    except KeyboardInterrupt:
-        pass
+        if dash:
+            bot.emit({"type": "state", **bot.snapshot()})
+            print("测试已结束，看盘界面保留中，按 Ctrl+C 退出。", flush=True)
+            await asyncio.Event().wait()
+    finally:
+        if dash:
+            await dash.stop()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>狙击测试台</title>
+<style>
+:root{
+  --bg:#07090d; --panel:#0e1218; --panel2:#121821; --line:#1d2531; --line2:#273142;
+  --text:#d6dde6; --muted:#7b8696; --dim:#4d5868; --accent:#3d9cff; --amber:#f5b83d;
+  --up:#ff4d4f; --down:#16c784; --upbg:rgba(255,77,79,.12); --downbg:rgba(22,199,132,.12);
+  --mono:"JetBrains Mono","SF Mono",Consolas,"Roboto Mono",ui-monospace,monospace;
+  --sans:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;
+}
+body.greenup{ --up:#16c784; --down:#ff4d4f; --upbg:rgba(22,199,132,.12); --downbg:rgba(255,77,79,.12); }
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:12px/1.45 var(--sans)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--up)} .down{color:var(--down)} .muted{color:var(--muted)} .dim{color:var(--dim)}
+button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line2);border-radius:3px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)} button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.danger{border-color:#5a2326;color:#ff8a8c} button.danger:hover{background:#2a1214}
+button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline}
+
+.app{display:grid;grid-template-rows:42px 58px minmax(0,1fr) 250px;height:100vh;gap:1px;background:var(--line)}
+.bar{display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--panel)}
+.brand{font-weight:700;letter-spacing:.5px;font-size:14px}
+.brand b{color:var(--amber)}
+.badge{padding:2px 8px;border-radius:2px;font-weight:600;font-size:11px}
+.badge.paper{background:#1b2a40;color:#8cc4ff} .badge.live{background:#4a1416;color:#ff9b9c;animation:blink 1.6s infinite}
+@keyframes blink{50%{opacity:.55}}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--dim)}
+.dot.ok{background:var(--down);box-shadow:0 0 6px var(--down)} .dot.bad{background:var(--up)}
+.spacer{flex:1}
+.kpis{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));background:var(--panel)}
+.kpi{padding:7px 12px;border-right:1px solid var(--line);min-width:0}
+.kpi:last-child{border-right:0}
+.kpi .k{color:var(--muted);font-size:11px;white-space:nowrap}
+.kpi .v{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .s{color:var(--dim);font-size:10.5px;margin-left:4px;font-weight:400}
+
+.main{display:grid;grid-template-columns:480px minmax(0,1fr) 300px;gap:1px;min-height:0}
+.bottom{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr);gap:1px;min-height:0}
+.panel{background:var(--panel);display:flex;flex-direction:column;min-height:0;min-width:0}
+.ph{display:flex;align-items:center;gap:8px;height:30px;padding:0 10px;border-bottom:1px solid var(--line);flex:none}
+.ph h2{margin:0;font-size:12px;font-weight:600;letter-spacing:.3px}
+.ph .tabs{display:flex;gap:2px;margin-left:auto}
+.ph .tabs button{padding:1px 7px;font-size:11px;border-color:transparent;background:transparent;color:var(--muted)}
+.ph .tabs button.on{background:var(--panel2);border-color:var(--line2);color:var(--text)}
+.pb{flex:1;overflow:auto;min-height:0}
+
+table{width:100%;border-collapse:collapse}
+th{position:sticky;top:0;background:var(--panel);color:var(--muted);font-weight:400;text-align:right;padding:4px 6px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+td{padding:3px 5px;text-align:right;white-space:nowrap;border-bottom:1px solid #121821}
+th:first-child,td:first-child{text-align:left}
+tbody tr{cursor:pointer} tbody tr:hover{background:#141b25}
+tr.sel{background:#16263b !important;box-shadow:inset 2px 0 0 var(--accent)}
+.sym{font-weight:600}
+.chip{display:inline-block;padding:0 5px;border-radius:2px;font-size:10.5px;line-height:16px}
+.c-watch{background:#1b2a40;color:#8cc4ff} .c-pos{background:var(--upbg);color:var(--up)}
+.c-buying{background:#3a2f12;color:var(--amber)} .c-closed{background:#1b2230;color:#a9b4c3}
+.c-rej{color:var(--dim)} .c-fail{background:#3a1416;color:#ff8a8c}
+.reason{color:var(--dim);max-width:96px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:bottom}
+
+.chart-head{display:flex;align-items:center;gap:14px;padding:6px 12px;border-bottom:1px solid var(--line);flex:none;white-space:nowrap}
+.chart-head .big{font-size:20px;font-weight:700}
+.chart-head .px{font-size:20px;font-weight:600}
+.chart-head .meta{color:var(--muted);min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis}
+.chart-head .meta span{margin-right:12px}
+#chart{flex:1;min-height:0;position:relative}
+.empty{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:13px;pointer-events:none}
+
+.pos{padding:9px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.pos:hover{background:#141b25} .pos.sel{background:#16263b}
+.pos .r1{display:flex;align-items:baseline;gap:8px}
+.pos .pct{margin-left:auto;font-size:18px;font-weight:700}
+.pos .r2{display:flex;justify-content:space-between;color:var(--muted);margin-top:3px}
+.track{position:relative;height:6px;background:var(--panel2);border-radius:3px;margin-top:7px}
+.track .zero{position:absolute;top:-2px;bottom:-2px;width:1px;background:var(--muted)}
+.track .fill{position:absolute;top:0;bottom:0;border-radius:3px}
+.track .lbl{position:absolute;top:8px;font-size:10px;color:var(--dim);transform:translateX(-50%)}
+.timebar{height:3px;background:var(--panel2);margin-top:22px;border-radius:2px;overflow:hidden}
+.timebar i{display:block;height:100%;background:var(--amber)}
+.nopos{padding:18px 10px;color:var(--dim);text-align:center}
+
+.funnel{padding:10px}
+.frow{display:grid;grid-template-columns:70px 1fr 52px;align-items:center;gap:8px;margin:6px 0}
+.frow .bar2{height:14px;background:var(--panel2);border-radius:2px;overflow:hidden}
+.frow .bar2 i{display:block;height:100%;background:linear-gradient(90deg,#2a6fd1,#3d9cff)}
+.frow .bar2 i.g{background:linear-gradient(90deg,#b8862a,#f5b83d)}
+.frow .n{text-align:right}
+.cfg{padding:2px 10px 10px;color:var(--muted);display:grid;grid-template-columns:1fr;gap:3px}
+.cfg b{color:var(--text);font-weight:500;float:right}
+
+#equity{flex:1;min-height:0}
+.log{font-family:var(--mono);font-size:11px;padding:4px 8px}
+.log div{padding:1px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.log .t{color:var(--dim);margin-right:6px}
+.k-buy_ok{color:var(--up)} .k-sell_ok{color:#8cc4ff} .k-buy_fail,.k-sell_fail,.k-warn{color:#ff8a8c}
+.k-signal{color:var(--amber)} .k-control,.k-reconnect{color:#c69cff}
+.kbd{border:1px solid var(--line2);border-radius:2px;padding:0 4px;color:var(--muted);font-family:var(--mono);font-size:10px}
+.toast{position:fixed;right:16px;bottom:16px;background:var(--panel2);border:1px solid var(--line2);padding:8px 12px;border-radius:3px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.show{opacity:1}
+
+@media (max-width:1200px){
+  .app{grid-template-rows:auto auto auto auto;height:auto}
+  .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .main,.bottom{grid-template-columns:1fr}
+  .main .panel{height:420px} .bottom .panel{height:260px}
+  .bar{flex-wrap:wrap;height:auto;padding:8px 12px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <div class="brand">SOL<b>·</b>狙击测试台</div>
+    <span id="mode" class="badge paper">模拟盘</span>
+    <span><span id="feeddot" class="dot"></span><span id="feedtxt" class="muted">连接中</span></span>
+    <span class="muted num" id="clock"></span>
+    <span class="spacer"></span>
+    <span class="muted"><span class="kbd">↑↓</span> 切换 <span class="kbd">1-4</span> 周期 <span class="kbd">F</span> 跟随</span>
+    <button id="btnColor" title="切换涨跌颜色">红涨绿跌</button>
+    <button id="btnPause">暂停开仓</button>
+    <button id="btnFlatten" class="danger">一键清仓</button>
+    <button id="btnStop" class="danger">停止测试</button>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="k">剩余时间</div><div class="v num" id="kRemain">--</div></div>
+    <div class="kpi"><div class="k">估算盈亏 (SOL)</div><div class="v num" id="kPnl">--</div></div>
+    <div class="kpi"><div class="k">钱包余额 (SOL)</div><div class="v num" id="kBal">--</div></div>
+    <div class="kpi"><div class="k">胜率</div><div class="v num" id="kWin">--</div></div>
+    <div class="kpi"><div class="k">买入 成功/尝试</div><div class="v num" id="kBuy">--</div></div>
+    <div class="kpi"><div class="k">卖出 成功/尝试</div><div class="v num" id="kSell">--</div></div>
+    <div class="kpi"><div class="k">平均确认 买/卖</div><div class="v num" id="kLat">--</div></div>
+    <div class="kpi"><div class="k">持仓 / 观察中</div><div class="v num" id="kOpen">--</div></div>
+    <div class="kpi"><div class="k">已扫描新币</div><div class="v num" id="kSeen">--</div></div>
+  </section>
+
+  <section class="main">
+    <div class="panel">
+      <div class="ph"><h2>新币雷达</h2><span class="muted num" id="radarCount"></span>
+        <div class="tabs" id="radarTabs">
+          <button data-f="all" class="on">全部</button><button data-f="watch">观察</button>
+          <button data-f="trade">入场</button><button data-f="rej">淘汰</button>
+        </div></div>
+      <div class="pb"><table><thead><tr>
+        <th>代号</th><th>币龄</th><th>市值</th><th>涨幅</th><th>买家</th><th>净买</th><th>开发</th><th>状态</th>
+      </tr></thead><tbody id="radar"></tbody></table></div>
+    </div>
+
+    <div class="panel">
+      <div class="chart-head">
+        <span class="big" id="cSym">—</span>
+        <span class="px num" id="cMc">—</span>
+        <span class="num" id="cChg"></span>
+        <span class="meta" id="cMeta"></span>
+                <span class="tabs" id="ivTabs" style="display:flex;gap:2px">
+          <button data-iv="1">1秒</button><button data-iv="5" class="on">5秒</button>
+          <button data-iv="15">15秒</button><button data-iv="60">1分</button>
+        </span>
+        <button id="btnFollow" class="on" title="自动跟随最新持仓/信号">跟随</button>
+      </div>
+      <div id="chart"><div class="empty" id="chartEmpty">等待新币数据…</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="ph"><h2>持仓</h2><span class="muted num" id="posCount"></span></div>
+      <div id="positions" style="flex:none;max-height:52%;overflow:auto"></div>
+      <div class="ph" style="border-top:1px solid var(--line)"><h2>筛选漏斗</h2></div>
+      <div class="pb">
+        <div class="funnel" id="funnel"></div>
+        <div class="cfg" id="cfg"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bottom">
+    <div class="panel">
+      <div class="ph"><h2>成交记录</h2><span class="muted num" id="closedCount"></span></div>
+      <div class="pb"><table><thead><tr>
+        <th>平仓时间</th><th>代号</th><th>原因</th><th>入场市值</th><th>出场市值</th><th>涨跌</th><th>盈亏 SOL</th><th>持有</th><th>链上</th>
+      </tr></thead><tbody id="closed"></tbody></table></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>收益曲线</h2><span class="muted">累计估算盈亏 (SOL)</span></div>
+      <div id="equity"></div>
+    </div>
+    <div class="panel">
+      <div class="ph"><h2>事件日志</h2></div>
+      <div class="pb log" id="log"></div>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="/static/lightweight-charts.js"></script>
+<script>
+(() => {
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const TZ = -new Date().getTimezoneOffset() * 60;           // 图表按本地时间显示
+const store = {get(k){try{return localStorage.getItem(k)}catch{return null}},set(k,v){try{localStorage.setItem(k,v)}catch{}}};
+
+let S = null, selected = null, follow = true, iv = 5, filter = 'all';
+let ticks = [], candleMap = new Map(), priceLines = [];
+const logLines = [];
+
+// ---------- 颜色 ----------
+if (store.get('greenup') === '1') document.body.classList.add('greenup');
+const colorLabel = () => $('btnColor').textContent = document.body.classList.contains('greenup') ? '绿涨红跌' : '红涨绿跌';
+colorLabel();
+
+// ---------- 图表 ----------
+const base = {
+  autoSize: true,
+  layout:{background:{type:'solid',color:'#0e1218'},textColor:'#7b8696',fontFamily:css('--mono'),fontSize:11},
+  grid:{vertLines:{color:'#141a23'},horzLines:{color:'#141a23'}},
+  rightPriceScale:{borderColor:'#1d2531'},
+  timeScale:{borderColor:'#1d2531',timeVisible:true,secondsVisible:true,rightOffset:6},
+  crosshair:{mode:0,vertLine:{color:'#3a4556',labelBackgroundColor:'#273142'},horzLine:{color:'#3a4556',labelBackgroundColor:'#273142'}},
+};
+const chart = LightweightCharts.createChart($('chart'), base);
+let candles, volume;
+function makeSeries(){
+  if (candles) { chart.removeSeries(candles); chart.removeSeries(volume); }
+  const up = css('--up'), dn = css('--down');
+  candles = chart.addCandlestickSeries({upColor:up,downColor:dn,borderUpColor:up,borderDownColor:dn,wickUpColor:up,wickDownColor:dn,
+    priceFormat:{type:'price',precision:2,minMove:0.01}});
+  volume = chart.addHistogramSeries({priceScaleId:'vol',priceFormat:{type:'volume'},lastValueVisible:false,priceLineVisible:false});
+  chart.priceScale('vol').applyOptions({scaleMargins:{top:0.82,bottom:0}});
+  candles.priceScale().applyOptions({scaleMargins:{top:0.08,bottom:0.22}});
+  priceLines = [];
+}
+makeSeries();
+
+const eqChart = LightweightCharts.createChart($('equity'), {...base, timeScale:{...base.timeScale,secondsVisible:false}});
+let eqSeries;
+function makeEq(){
+  if (eqSeries) eqChart.removeSeries(eqSeries);
+  const up = css('--up'), dn = css('--down');
+  eqSeries = eqChart.addBaselineSeries({baseValue:{type:'price',price:0},topLineColor:up,bottomLineColor:dn,
+    topFillColor1:css('--upbg'),topFillColor2:'transparent',bottomFillColor1:'transparent',bottomFillColor2:css('--downbg'),
+    priceFormat:{type:'price',precision:4,minMove:0.0001},lineWidth:2});
+}
+makeEq();
+
+function bucketAll(){
+  candleMap = new Map();
+  for (const t of ticks) addTick(t, false);
+  const keys = [...candleMap.keys()].sort((a,b)=>a-b);
+  candles.setData(keys.map(k => candleMap.get(k).c));
+  volume.setData(keys.map(k => candleMap.get(k).v));
+  $('chartEmpty').style.display = ticks.length ? 'none' : 'flex';
+  $('chartEmpty').textContent = selected ? '还没有成交数据（只有进入观察的币才会记录成交）' : '等待新币数据…';
+  chart.timeScale().scrollToRealTime();
+  drawMarkers();
+}
+function addTick([t, mc, side, sol], live = true){
+  const b = Math.floor((t + TZ) / iv) * iv;
+  let e = candleMap.get(b);
+  if (!e) {
+    let prev = null;
+    if (candleMap.size) prev = candleMap.get(Math.max(...(live ? [lastBucket] : candleMap.keys())));
+    const o = prev ? prev.c.close : mc;
+    e = {c:{time:b,open:o,high:Math.max(o,mc),low:Math.min(o,mc),close:mc}, buy:0, sell:0, v:null};
+    candleMap.set(b, e); lastBucket = b;
+  }
+  e.c.close = mc; e.c.high = Math.max(e.c.high, mc); e.c.low = Math.min(e.c.low, mc);
+  if (side === 'buy') e.buy += sol; else e.sell += sol;
+  e.v = {time:b, value:+(e.buy + e.sell).toFixed(4), color: e.buy >= e.sell ? css('--upbg').replace('.12','.55') : css('--downbg').replace('.12','.55')};
+  if (live) { candles.update(e.c); volume.update(e.v); $('chartEmpty').style.display = 'none'; }
+}
+let lastBucket = 0;
+
+function drawMarkers(){
+  if (!selected || !S) { candles.setMarkers([]); return; }
+  const m = [];
+  const snap = t => Math.floor((t + TZ) / iv) * iv;
+  for (const c of S.closed.filter(c => c.mint === selected)) {
+    m.push({time:snap(c.opened),position:'belowBar',color:css('--up'),shape:'arrowUp',text:'买'});
+    m.push({time:snap(c.closed),position:'aboveBar',color:'#8cc4ff',shape:'arrowDown',text:'卖 '+fmtPct(c.chg)});
+  }
+  const p = S.positions.find(p => p.mint === selected && p.state !== '买入中');
+  if (p) m.push({time:snap(p.opened),position:'belowBar',color:css('--up'),shape:'arrowUp',text:'买'});
+  const known = new Set(candleMap.keys());
+  candles.setMarkers(m.filter(x => known.has(x.time)).sort((a,b)=>a.time-b.time));
+  for (const l of priceLines) candles.removePriceLine(l);
+  priceLines = [];
+  if (p) {
+    const tp = p.entry_mc * (1 + S.cfg.take_profit_pct/100), sl = p.entry_mc * (1 - S.cfg.stop_loss_pct/100);
+    priceLines.push(candles.createPriceLine({price:p.entry_mc,color:'#f5b83d',lineWidth:1,lineStyle:2,title:'成本'}));
+    priceLines.push(candles.createPriceLine({price:tp,color:css('--up'),lineWidth:1,lineStyle:1,title:'止盈'}));
+    priceLines.push(candles.createPriceLine({price:sl,color:css('--down'),lineWidth:1,lineStyle:1,title:'止损'}));
+  }
+}
+
+async function select(mint, manual = false){
+  if (manual) { follow = false; $('btnFollow').classList.remove('on'); }
+  if (mint === selected) return;
+  selected = mint; ticks = [];
+  candles.applyOptions({}); bucketAll();
+  renderHeader(); renderRadar(); renderPositions();
+  try {
+    const r = await fetch('/api/ticks?mint=' + encodeURIComponent(mint));
+    if (selected !== mint) return;
+    ticks = await r.json(); bucketAll(); chart.timeScale().fitContent();
+  } catch {}
+}
+
+// ---------- 格式化 ----------
+const fmt = (x, d = 2) => x == null || isNaN(x) ? '--' : (+x).toFixed(d);
+const fmtPct = x => x == null || isNaN(x) ? '--' : (x >= 0 ? '+' : '') + x.toFixed(1) + '%';
+const cls = x => x > 0 ? 'up' : x < 0 ? 'down' : 'muted';
+const hms = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return (h ? h + ':' : '') + String(m).padStart(2,'0') + ':' + String(x).padStart(2,'0'); };
+const clock = t => new Date(t*1000).toLocaleTimeString('zh-CN',{hour12:false});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short = m => m ? m.slice(0,4) + '…' + m.slice(-4) : '';
+const isSim = m => m && m.startsWith('SIM');
+
+function statusChip(r){
+  const map = {'观察中':'c-watch','买入中':'c-buying','卖出中':'c-buying','持仓':'c-pos','已平仓':'c-closed','买入失败':'c-fail'};
+  const c = map[r.status] || 'c-rej';
+  const reason = r.reason ? ` <span class="reason" title="${esc(r.reason)}">${esc(r.reason)}</span>` : '';
+  return `<span class="chip ${c}">${esc(r.status)}</span>${reason}`;
+}
+
+// ---------- 渲染 ----------
+function render(){
+  if (!S) return;
+  const st = S.stats;
+  $('mode').textContent = S.live ? '实盘' : '模拟盘';
+  $('mode').className = 'badge ' + (S.live ? 'live' : 'paper');
+  $('feeddot').className = 'dot ' + (S.feed_ok ? 'ok' : 'bad');
+  $('feedtxt').textContent = S.feed_ok ? `行情正常 · ${S.msgs} 条` : '行情断开，重连中';
+  $('clock').textContent = clock(S.now);
+  $('kRemain').innerHTML = S.stop_reason ? `<span class="muted" style="font-size:13px">${esc(S.stop_reason)}</span>` : hms(S.end_at - S.now);
+  $('kPnl').innerHTML = `<span class="${cls(st.pnl)}">${st.pnl >= 0 ? '+' : ''}${fmt(st.pnl,4)}</span>`;
+  if (S.balance != null) {
+    const d = S.balance - S.start_balance;
+    $('kBal').innerHTML = `${fmt(S.balance,4)}<span class="s ${cls(d)}">${d>=0?'+':''}${fmt(d,4)}</span>`;
+  } else $('kBal').innerHTML = '<span class="muted" style="font-size:13px">模拟盘无余额</span>';
+  const n = S.closed.length;
+  $('kWin').innerHTML = n ? `${Math.round(100*st.wins/n)}%<span class="s">${st.wins}/${n}</span>` : '--';
+  const rate = (a,b) => b ? `<span class="s">${Math.round(100*a/b)}%</span>` : '';
+  $('kBuy').innerHTML = `${st.buy_ok}/${st.buy_attempts}${rate(st.buy_ok, st.buy_attempts)}`;
+  $('kSell').innerHTML = `${st.sell_ok}/${st.sell_attempts}${rate(st.sell_ok, st.sell_attempts)}`;
+  $('kLat').innerHTML = `${st.buy_lat ?? '--'}s / ${st.sell_lat ?? '--'}s`;
+  $('kOpen').textContent = `${S.positions.length} / ${st.watching}`;
+  $('kSeen').textContent = st.seen;
+  $('btnPause').textContent = S.paused ? '恢复开仓' : '暂停开仓';
+  $('btnPause').classList.toggle('on', S.paused);
+
+  if (follow) {
+    const target = S.positions[0]?.mint || S.rows.find(r => r.status === '观察中')?.mint || S.closed[S.closed.length-1]?.mint || S.rows[0]?.mint;
+    if (target && target !== selected) select(target);
+  } else if (!selected && S.rows[0]) select(S.rows[0].mint);
+
+  renderRadar(); renderPositions(); renderHeader(); renderFunnel(); renderClosed(); drawMarkers();
+}
+
+function rowsFiltered(){
+  const f = {
+    all: () => true, watch: r => r.status === '观察中',
+    trade: r => ['买入中','持仓','卖出中','已平仓','买入失败'].includes(r.status),
+    rej: r => r.status === '淘汰' || r.status === '预筛淘汰'}[filter];
+  return S.rows.filter(f);
+}
+function renderRadar(){
+  if (!S) return;
+  const rows = rowsFiltered();
+  $('radarCount').textContent = rows.length;
+  $('radar').innerHTML = rows.map(r => {
+    const chg = r.mc0 ? 100*(r.mc/r.mc0 - 1) : 0;
+    return `<tr data-m="${esc(r.mint)}" class="${r.mint === selected ? 'sel' : ''}">
+      <td><span class="sym">${esc(r.symbol || '?')}</span></td>
+      <td class="num muted">${hms(S.now - r.created)}</td>
+      <td class="num">${fmt(r.mc,1)}</td>
+      <td class="num ${cls(chg)}">${fmtPct(chg)}</td>
+      <td class="num">${r.buyers || ''}</td>
+      <td class="num ${cls(r.net_sol)}">${r.net_sol ? fmt(r.net_sol,2) : ''}</td>
+      <td class="num ${r.dev_pct > S.cfg.max_dev_pct ? 'up' : 'muted'}">${fmt(r.dev_pct,1)}%</td>
+      <td>${statusChip(r)}</td></tr>`;
+  }).join('');
+}
+function renderHeader(){
+  if (!S || !selected) return;
+  const r = S.rows.find(r => r.mint === selected);
+  const p = S.positions.find(p => p.mint === selected);
+  const last = ticks.length ? ticks[ticks.length-1][1] : r?.mc;
+  $('cSym').textContent = r?.symbol || short(selected);
+  $('cMc').textContent = last ? fmt(last,2) + ' SOL' : '—';
+  const chg = r?.mc0 ? 100*(last/r.mc0 - 1) : null;
+  $('cChg').innerHTML = chg == null ? '' : `<span class="${cls(chg)}">${fmtPct(chg)}</span> <span class="dim">较开盘</span>`;
+  $('cMc').className = 'px num ' + cls(chg);
+  const links = isSim(selected) ? '<span class="dim">模拟币</span>' :
+    `<a href="https://pump.fun/coin/${esc(selected)}" target="_blank" rel="noopener">pump.fun</a> ·
+     <a href="https://gmgn.ai/sol/token/${esc(selected)}" target="_blank" rel="noopener">GMGN</a> ·
+     <a href="https://solscan.io/token/${esc(selected)}" target="_blank" rel="noopener">Solscan</a>`;
+  $('cMeta').innerHTML = `<span class="num" title="${esc(selected)}">${short(selected)}</span>` +
+    (r ? `<span>${esc(r.name)}</span><span>买家 ${r.buyers}</span><span>成交 ${r.trades}</span>` : '') +
+    (p ? `<span class="up">持仓 ${fmtPct(p.chg)}</span>` : '') + links;
+}
+function renderPositions(){
+  if (!S) return;
+  $('posCount').textContent = `${S.positions.length} / ${S.cfg.max_open}`;
+  if (!S.positions.length) { $('positions').innerHTML = '<div class="nopos">当前空仓</div>'; return; }
+  const tp = S.cfg.take_profit_pct, sl = S.cfg.stop_loss_pct, span = tp + sl;
+  const zero = 100 * sl / span;
+  $('positions').innerHTML = S.positions.map(p => {
+    const x = Math.max(-sl, Math.min(tp, p.chg));
+    const at = 100 * (x + sl) / span;
+    const left = Math.min(at, zero), w = Math.abs(at - zero);
+    const tpct = Math.min(100, 100 * p.held / S.cfg.max_hold_seconds);
+    return `<div class="pos ${p.mint === selected ? 'sel' : ''}" data-m="${esc(p.mint)}">
+      <div class="r1"><span class="sym" style="font-size:14px">${esc(p.symbol)}</span>
+        <span class="chip ${p.state === '持仓' ? 'c-pos' : 'c-buying'}">${p.state}</span>
+        <span class="pct num ${cls(p.chg)}">${fmtPct(p.chg)}</span></div>
+      <div class="r2 num"><span>成本 ${fmt(p.entry_mc,2)} → ${fmt(p.mc,2)}</span><span>${p.cost} SOL</span></div>
+      <div class="track"><div class="zero" style="left:${zero}%"></div>
+        <div class="fill" style="left:${left}%;width:${w}%;background:${p.chg>=0?css('--up'):css('--down')}"></div>
+        <span class="lbl" style="left:0;transform:none">止损 -${sl}%</span>
+        <span class="lbl" style="left:100%;transform:translateX(-100%)">止盈 +${tp}%</span></div>
+      <div class="timebar" title="持有时间"><i style="width:${tpct}%"></i></div>
+      <div class="r2 num"><span>持有 ${hms(p.held)}</span><span>上限 ${hms(S.cfg.max_hold_seconds)}</span></div>
+    </div>`;
+  }).join('');
+}
+function renderFunnel(){
+  const st = S.stats, seen = Math.max(1, st.seen);
+  const steps = [['扫描新币', st.seen], ['进入观察', st.seen - st.rej_pre], ['触发信号', st.buy_attempts],
+                 ['买入成功', st.buy_ok], ['卖出成功', st.sell_ok], ['盈利', st.wins]];
+  $('funnel').innerHTML = steps.map(([k, v], i) =>
+    `<div class="frow"><span class="muted">${k}</span><span class="bar2"><i class="${i>=3?'g':''}" style="width:${Math.max(v?1.5:0, 100*v/seen)}%"></i></span><span class="n num">${v}</span></div>`).join('');
+  const c = S.cfg;
+  const items = [['每笔买入', c.buy_sol + ' SOL'], ['最多笔数', c.max_trades], ['同时持仓', c.max_open], ['亏损上限', c.max_loss_sol + ' SOL'],
+    ['观察时长', c.watch_seconds + 's'], ['最少买家', c.min_unique_buyers], ['最少净买', c.min_net_buy_sol + ' SOL'], ['开发者上限', c.max_dev_pct + '%'],
+    ['市值区间', `${c.min_mc_sol}–${c.max_mc_sol}`], ['止盈 / 止损', `+${c.take_profit_pct}% / -${c.stop_loss_pct}%`],
+    ['最长持有', c.max_hold_seconds + 's'], ['滑点', c.slippage_pct + '%']];
+  $('cfg').innerHTML = items.map(([k, v]) => `<div>${k}<b class="num">${esc(v)}</b></div>`).join('');
+}
+let closedN = -1;
+function renderClosed(){
+  if (S.closed.length === closedN) return;
+  closedN = S.closed.length;
+  $('closedCount').textContent = closedN;
+  const sig = s => !s || s.startsWith('paper') ? '<span class="dim">模拟</span>' :
+    `<a href="https://solscan.io/tx/${esc(s)}" target="_blank" rel="noopener">${short(s)}</a>`;
+  $('closed').innerHTML = [...S.closed].reverse().map(c => `<tr data-m="${esc(c.mint)}">
+    <td class="num muted">${clock(c.closed)}</td><td class="sym">${esc(c.symbol)}</td><td>${esc(c.why)}</td>
+    <td class="num">${fmt(c.entry_mc,2)}</td><td class="num">${fmt(c.exit_mc,2)}</td>
+    <td class="num ${cls(c.chg)}">${fmtPct(c.chg)}</td><td class="num ${cls(c.pnl)}">${c.pnl>=0?'+':''}${fmt(c.pnl,5)}</td>
+    <td class="num muted">${hms(c.closed - c.opened)}</td><td>${sig(c.buy_sig)} ${sig(c.sell_sig)}</td></tr>`).join('');
+  let t0 = 0;
+  const pts = [{time: Math.floor(S.started + TZ), value: 0}];
+  for (const c of S.closed) { let t = Math.floor(c.closed + TZ); if (t <= pts[pts.length-1].time) t = pts[pts.length-1].time + 1; pts.push({time:t, value:c.cum}); }
+  eqSeries.setData(pts); eqChart.timeScale().fitContent();
+}
+function addLog(e){
+  const {t, kind, type, ...d} = e;
+  const txt = Object.entries(d).filter(([k]) => !['cfg','sig','raw'].includes(k))
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' ');
+  logLines.unshift(`<div><span class="t">${clock(t)}</span><span class="k-${esc(kind)}">${esc(kind.padEnd(10))}</span> ${esc(txt)}</div>`);
+  if (logLines.length > 300) logLines.length = 300;
+  $('log').innerHTML = logLines.join('');
+}
+
+// ---------- 连接 ----------
+let retry = 0;
+function connect(){
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => { retry = 0; };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'state') { S = m; render(); }
+    else if (m.type === 'tick') { if (m.mint === selected) { const t = [m.t, m.mc, m.side, m.sol]; ticks.push(t); addTick(t); } }
+    else if (m.type === 'event') { addLog(m); if (m.kind === 'summary' && S) toast('测试结束，总结见事件日志'); }
+  };
+  ws.onclose = () => {
+    $('feeddot').className = 'dot bad'; $('feedtxt').textContent = '与机器人断开，重连中…';
+    setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
+  };
+}
+connect();
+
+// ---------- 交互 ----------
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2500); }
+async function control(action){
+  try { const r = await fetch('/api/control', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action})});
+        toast((await r.json()).ok ? '已发送：' + action : '操作失败'); } catch { toast('机器人未响应'); }
+}
+$('btnPause').onclick = () => control(S?.paused ? 'resume' : 'pause');
+$('btnFlatten').onclick = () => confirm('立即卖出所有持仓？') && control('flatten');
+$('btnStop').onclick = () => confirm('停止测试？会先清空持仓再停机。') && control('stop');
+$('btnColor').onclick = () => { document.body.classList.toggle('greenup'); store.set('greenup', document.body.classList.contains('greenup') ? '1' : '0');
+  colorLabel(); makeSeries(); makeEq(); closedN = -1; bucketAll(); render(); };
+$('btnFollow').onclick = () => { follow = !follow; $('btnFollow').classList.toggle('on', follow); render(); };
+$('radarTabs').onclick = e => { const f = e.target.dataset.f; if (!f) return; filter = f;
+  for (const b of $('radarTabs').children) b.classList.toggle('on', b.dataset.f === f); renderRadar(); };
+function setIv(v){ iv = v; for (const b of $('ivTabs').children) b.classList.toggle('on', +b.dataset.iv === v); bucketAll(); chart.timeScale().fitContent(); }
+$('ivTabs').onclick = e => { const v = +e.target.dataset.iv; if (v) setIv(v); };
+for (const id of ['radar', 'positions', 'closed']) $(id).addEventListener('click', e => { const el = e.target.closest('[data-m]'); if (el && !e.target.closest('a')) select(el.dataset.m, true); });
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!S) return; e.preventDefault();
+    const rows = rowsFiltered(); let i = rows.findIndex(r => r.mint === selected);
+    i = Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    if (rows[i]) select(rows[i].mint, true);
+    document.querySelector('#radar tr.sel')?.scrollIntoView({block:'nearest'});
+  } else if ('1234'.includes(e.key) && e.key.length === 1) setIv([1,5,15,60][+e.key - 1]);
+  else if (e.key === 'f' || e.key === 'F') $('btnFollow').click();
+});
+})();
+</script>
+</body>
+</html>
