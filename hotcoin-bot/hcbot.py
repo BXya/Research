@@ -43,7 +43,7 @@ EXCLUDE = {"usdc", "fdusd", "usd1", "tusd", "dai", "usde", "usdd", "pyusd", "bus
 # =========================================================================== 配置
 def load_dotenv(path: Path):
     if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8-sig").splitlines():  # 兼容记事本保存的 BOM
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
